@@ -30,7 +30,7 @@ Sound created the audio. Ogg Vorbis files 0 through 6 cover menu music, goal cro
 
 ## Remaining work
 
-- [ ] Platform sign-off. Mac and Windows require native builds and playtesting. No controller hardware, real audio output or steady 60 FPS benchmark was verified on Linux.
+- [ ] Platform sign-off. [GitHub Actions](https://github.com/ConnorHengen/FeudalIce/actions/runs/51537636839) built Apple silicon, Intel Mac and Windows x64 packages at c9393c7 and passed both CTest suites on each. Interactive playtesting on those platforms remains open. No controller hardware, real audio output or steady 60 FPS benchmark was verified on Linux.
 - [ ] The stylized low-poly characters share a base rig and team geometry. Player variation includes scale, number, handedness and stats. Individual faces, full costume detail, dedicated goalie kits, interchangeable rigs, full contact animation sets, detachable equipment and undead disassembly are incomplete.
 - [ ] Rink architecture shares a common layout. The themed halls vary silhouettes, colors and trim. More distinct environments, functional penalty boxes, richer crowd animation, reflections and lighting remain.
 - [ ] Rules and AI are arcade approximations. No bench substitutions, delayed calls, tactical goalie pulling, full rule toggles, separate advanced control profile, full defensive strategy or specialized training drills. Hand and blade contact can drift. AI Cup pairings use randomized winners. Practice and shootout cover basic goalie movement.
