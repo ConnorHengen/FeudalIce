@@ -9,6 +9,37 @@
     }                                                                          \
   } while (0)
 int main() {
+  // Close pressure is allowed immediately, but steals and hits have a grace
+  // period.
+  Game novice;
+  novice.owner = 0;
+  novice.puck = {0, 0};
+  novice.a[6].p = {.6f, 0};
+  for (int frame = 0; frame < 98; frame++) {
+    novice.possession = frame * Game::dt;
+    auto c = novice.bot(6, 6, true);
+    CHECK(!c.hit && !c.trick);
+    CHECK(c.move.len() <= .851f);
+    CHECK(novice.reads[6].think > 0);
+  }
+  novice.possession = 1.2f;
+  bool challenge = false;
+  for (int frame = 0; frame < 1200; frame++) {
+    auto c = novice.bot(6, 6, true);
+    challenge |= c.hit || c.trick;
+  }
+  CHECK(challenge);
+  Game lane;
+  lane.owner = 0;
+  lane.puck = {13, 7};
+  lane.a[1].p = {10, -5};
+  lane.a[2].p = {10, 5};
+  CHECK(lane.bot(1, 0).move.z < 0);
+  lane.puck.x = 16;
+  lane.reads[1].think = 0;
+  CHECK(lane.bot(1, 0).move.z > 0);
+  CHECK(lane.bot(2, 0).move.z > 0);
+  CHECK(lane.bot(3, 0).move.x > 0);
   V p{31, 0}, v{100, 0};
   CHECK(boards(p, v) && v.x < 0 && p.x == 30);
   p = {29, 13};
@@ -121,6 +152,7 @@ int main() {
     }
     CHECK(cup.field.size() == 1);
     Game sim;
+    sim.seed += k * 71;
     sim.shootout = k == 0;
     sim.classic = k % 2;
     sim.duration = sim.clock = 15;

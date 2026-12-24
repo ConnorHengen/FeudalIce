@@ -4,6 +4,7 @@
 enum Screen {
   Home,
   Setup,
+  Arena,
   Options,
   Controls,
   Roster,
@@ -19,14 +20,15 @@ const string actions[] = {"Up",          "Down",  "Left",   "Right",
                           "Deke / poke", "Stop",  "Switch", "Lift puck"};
 struct App : Art {
   Screen page = Home, back = Home;
-  int row = 0, mode = 0, club[2]{0, 8}, venue = 0, humans = 1, length = 1,
+  int row = 0, mode = 0, club[2]{9, 7}, venue = 9, humans = 1, length = 1,
       cam = 0, volume[3]{6, 8, 8}, res = 1;
   int keys[2][12] = {{KEY_W, KEY_S, KEY_A, KEY_D, KEY_J, KEY_K, KEY_L,
                       KEY_LEFT_SHIFT, KEY_U, KEY_SPACE, KEY_I, KEY_O},
                      {KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_KP_1, KEY_KP_2,
                       KEY_KP_3, KEY_RIGHT_SHIFT, KEY_KP_4, KEY_RIGHT_CONTROL,
                       KEY_KP_5, KEY_KP_6}};
-  int buttons[8] = {7, 6, 8, 12, 10, 9, 5, 11};
+  int buttons[8] = {12, 6, 8, 16, 11, 10, 12, 9};
+  bool flick[2]{};
   bool classic = false, capture = false, won = false, champ = false,
        quit = false;
   Game g;
@@ -40,10 +42,10 @@ struct App : Art {
   string path;
   int seconds() { return 30 << length; }
   void save() {
-    Json data = {{"bracket", cup.field}, {"round", cup.round},
-                 {"volume", volume},     {"keys", keys},
-                 {"buttons", buttons},   {"camera", cam},
-                 {"classic", classic},   {"length", length}};
+    Json data = {{"bracket", cup.field},    {"round", cup.round},
+                 {"volume", volume},        {"keys", keys},
+                 {"skillButtons", buttons}, {"camera", cam},
+                 {"classic", classic},      {"length", length}};
     std::ofstream(path) << data.dump(2);
   }
   void load() {
@@ -70,7 +72,8 @@ struct App : Art {
         for (int i = 0; i < 12; i++)
           keys[t][i] = clamp(d.at("keys").at(t).at(i).get<int>(), 1, 348);
       for (int j = 0; j < 8; j++)
-        buttons[j] = clamp(d.at("buttons").at(j).get<int>(), 1, 17);
+        if (d.contains("skillButtons"))
+          buttons[j] = clamp(d.at("skillButtons").at(j).get<int>(), 1, 17);
       for (int j = 0; j < 3; j++)
         volume[j] = clamp(d.at("volume").at(j).get<int>(), 0, 10);
       cam = clamp(d.at("camera").get<int>(), 0, 2);
@@ -82,12 +85,14 @@ struct App : Art {
   }
   void levels() {
     if (audio)
-      for (int i = 0; i < 19; i++)
+      for (int i = 0; i < 21; i++)
         if (IsSoundValid(sounds[i]))
-          SetSoundVolume(sounds[i], volume[i == 0 || i >= 7 ? 0
-                                           : i == 1         ? 2
-                                                            : 1] *
-                                        .085f);
+          SetSoundVolume(sounds[i], volume[i == 0 || (i >= 7 && i != 20) ? 0
+                                           : i == 1 || i == 20           ? 2
+                                                                         : 1] *
+                                        (i == 20   ? .028f
+                                         : i == 19 ? .038f
+                                                   : .085f));
   }
   void go(Screen s) {
     page = s;
@@ -104,12 +109,13 @@ struct App : Art {
   }
   void start() {
     if (audio) {
-      for (int i = 0; i < 19; i++)
+      for (int i = 0; i < 21; i++)
         if (IsSoundValid(sounds[i]))
           StopSound(sounds[i]);
     }
     go(Match);
     g = Game{};
+    g.seed = GetRandomValue(1, 1000000000);
     g.practice = mode == 2;
     g.shootout = mode == 3;
     g.classic = classic;
@@ -122,6 +128,9 @@ struct App : Art {
     }
     Json balance;
     std::ifstream("balance.json") >> balance;
+    g.grace = balance.value("cpu_grace", .82f);
+    g.chaseSpeed = balance.value("cpu_speed", .85f);
+    g.reaction = balance.value("cpu_reaction", .17f);
     g.pace = balance.at("skating_speed");
     g.sprint = balance.at("sprint_multiplier");
     g.penaltyTime = balance.at("penalty_seconds");
@@ -177,14 +186,35 @@ struct App : Art {
     }
     if (c.move.len() > 1)
       c.move = c.move.unit();
+    if (cam != 2)
+      c.move = {-c.move.z, c.move.x};
     c.pass = key(4, true);
-    c.swap = key(10, true);
+    c.swap = key(10, true) && g.owner != g.active[t];
     c.brake = key(9);
     c.hit = key(6, true);
     c.trick = key(8, true);
     c.high = key(11);
     c.sprint = key(7);
-    if (key(5) || aim.len() > .55)
+    float forward = t ? aim.z : -aim.z;
+    if (cam == 2)
+      forward = t ? -aim.x : aim.x;
+    if (aim.len() < .32)
+      flick[t] = false;
+    bool carrying = g.owner == g.active[t];
+    if (!flick[t] && forward > .62f) {
+      if (carrying) {
+        c.shoot = true;
+        c.charge = std::max(.28f, held[t]);
+      } else
+        c.hit = true;
+      held[t] = 0;
+      flick[t] = true;
+    } else if (!flick[t] && fabsf(cam == 2 ? aim.z : aim.x) > .76f &&
+               carrying) {
+      c.trick = true;
+      flick[t] = true;
+    }
+    if (key(5) || (forward < -.48f && !flick[t]))
       held[t] = std::min(1.f, held[t] + GetFrameTime() * 1.65f);
     else if (held[t] > 0) {
       c.shoot = true;
@@ -251,30 +281,53 @@ struct App : Art {
           if (trails.size() > 450)
             trails.pop_front();
         }
-    V target = g.puck + g.vel * .11f;
+    V target = g.puck + g.vel * .14f;
+    if (cam != 2) {
+      target.z *= .48f;
+      target.x += clamp(g.puck.x * .19f, -2.45f, 2.45f);
+    }
     target.x = clamp(target.x, -22.f, 22.f);
     target.z = clamp(target.z, -8.f, 8.f);
     focus = focus + (target - focus) * std::min(1.f, GetFrameTime() * 6);
   }
   void box(int x, int y, int w, int h, Color c = navy) {
-    DrawRectangle(x, y, w, h, Fade(c, .95f));
+    DrawRectangle(x - 2, y - 2, w + 4, h + 6, Fade(BLACK, .66f));
+    DrawRectangleGradientV(x, y, w, h, ColorBrightness(c, .17f), c);
     DrawRectangleLines(x, y, w, h, gold);
+    DrawRectangleLines(x + 3, y + 3, w - 6, h - 6, Fade(gold, .47f));
+    for (int dx : {4, w - 4})
+      for (int dy : {4, h - 4})
+        DrawCircle(x + dx, y + dy, 2.7, gold);
   }
   void game() {
     bool review = replay >= 0;
     const auto &g = review ? tape[size_t(replay)] : this->g;
     V focus = review ? g.puck : this->focus;
-    Camera3D camera{xyz(focus, cam == 0   ? 18.f
-                               : cam == 1 ? 25.f
-                                          : 11.f) +
-                        Vector3{0, 0, cam == 1 ? 11.f : 17.f},
+    float elevation = cam == 1 ? 28.f : 20.4f;
+    Camera3D camera{xyz(focus, elevation) +
+                        Vector3{cam == 1 ? -6.f : -13.8f, 0, 0},
                     xyz(focus),
                     {0, 1, 0},
-                    47,
+                    44,
                     CAMERA_PERSPECTIVE};
+    if (cam == 2)
+      camera.position = xyz(focus, 17) + Vector3{0, 0, 19};
     if (review)
       camera.position = xyz(focus, 8) + Vector3{5, 0, 11};
+    ClearBackground({105, 141, 185, 255});
     BeginMode3D(camera);
+    viewLight(camera.position);
+    auto athlete = [&](int i, bool mirror) {
+      int t = i / 6;
+      skater(body[club[t]][t == 1 && club[t] == club[0]], g.a[i],
+             g.time * 10 + i, i % 6 == 5,
+             g.phase == Goal && g.puck.x * signFor(i) > 0, i % 2,
+             i % 6 == 5 ? 1.44f : 1.28f + .06f * (i % 3), false,
+             teams[club[t]]["players"][i % 6]["number"], mirror);
+    };
+    for (int i = 0; i < 12; i++)
+      if (g.present(i) && distance(g.a[i].p, focus) < 22)
+        athlete(i, true);
     arena(venue);
     if (!g.shootout) {
       Player referee;
@@ -288,56 +341,67 @@ struct App : Art {
     for (int i = 0; i < 12; i++)
       if (g.present(i)) {
         auto u = g.a[i];
-        int t = i / 6;
         DrawCylinder(xyz(u.p, .04), .61, .61, .012, 14, Fade(navy, .24));
-        if (g.active[t] == i && humans > t)
-          ring(u.p, .89, t ? wine : BLUE, .065);
-        skater(body[club[t]][t], u, GetTime() * 10 + i, i % 6 == 5,
-               g.phase == Goal && g.puck.x * signFor(i) > 0, i % 2,
-               i % 6 == 5 ? 1.36f : 1.16f + .06f * (i % 3));
+        for (int k = 1; k <= 3; k++)
+          DrawCylinder(xyz(u.p + V{-.12f * k, .06f * k}, .045f + .004f * k),
+                       .51f + k * .064f, .51f + k * .064f, .006f, 18,
+                       Fade(navy, .066f));
+        athlete(i, false);
+        if (u.v.len() > 7)
+          for (int n = 0; n < 11; n++) {
+            float age = fmodf(g.time * 4 + n * .091f, 1.f);
+            V spray = u.p - u.v * (age * .123f) +
+                      u.face.side() * (sinf(n * 24.f) * (.31f + .42f * age));
+            DrawSphereEx(xyz(spray, .06f + .29f * sinf(age * PI)),
+                         .054f * (1 - age), 3, 3, WHITE);
+          }
       }
     DrawCylinder(xyz(g.puck, .08f + g.height), .255, .255, .17, 16, BLACK);
     EndMode3D();
     auto point =
         GetWorldToScreenEx(xyz(g.puck, .3f + g.height), camera, 1280, 720);
-    DrawCircleLinesV(point, 10, navy);
+    DrawCircleV(point, 8, Fade(navy, .64));
+    DrawCircleV(point, 6, BLACK);
+    DrawCircleLinesV(point, 8, Fade(WHITE, .85));
     for (int t = 0; t < humans; t++) {
       auto u = g.a[g.active[t]];
       if ((g.practiceGoalie && t == 0) || (g.shootout && g.attempt % 2 != t))
         u = g.a[t * 6 + 5];
       if (g.present(g.active[t]) || g.shootout) {
-        auto p = GetWorldToScreenEx(xyz(u.p, 3), camera, 1280, 720);
-        DrawTriangle({p.x - 8, p.y}, {p.x, p.y + 11}, {p.x + 8, p.y},
-                     t ? wine : BLUE);
+        auto p = GetWorldToScreenEx(xyz(u.p, 2), camera, 1280, 720);
+        p.y -= 30;
+        DrawTriangle({p.x - 11, p.y}, {p.x, p.y + 16}, {p.x + 11, p.y},
+                     t ? BLUE : RED);
       }
-      int x = t ? 1120 : 160;
-      box(x - 139, 653, 278, 54);
-      auto &data = teams[club[t]]["players"][g.active[t] % 6];
-      text("#" + to_string(data["number"].get<int>()) + "   " +
-               data["name"].get<string>(),
-           x, 657, 26);
-      DrawRectangle(x - 120, 691, int(240 * (held[t] > 0 ? held[t] : u.energy)),
-                    6, held[t] > 0 ? gold : SKYBLUE);
+      if (held[t] > 0 || u.energy < .45) {
+        auto p = GetWorldToScreenEx(xyz(u.p, 3.3f), camera, 1280, 720);
+        DrawRectangle(p.x - 21, p.y - 4, 42, 5, navy);
+        DrawRectangle(p.x - 20, p.y - 3,
+                      40 * (held[t] > 0 ? held[t] : u.energy), 3, gold);
+      }
     }
-    box(232, 12, 816, 78);
+    box(21, 18, 421, 56);
+    const char *codes[] = {"NOR", "BNE", "JST", "FRE", "REV",
+                           "ARC", "CRM", "IRN", "AZR", "LYN"};
     for (int t = 0; t < 2; t++) {
-      shield(club[t], t ? 1005 : 275, 51, 63);
-      text(team(club[t]), t ? 875 : 405, 32, 27);
-      text(to_string(g.shootout ? g.duel[t] : g.score[t]), t ? 744 : 536, 23,
-           48, gold);
+      int x = 51 + 141 * t;
+      shield(club[t], x, 46, 46);
+      heading(codes[club[t]], x + 56, 28, 25, snow);
+      heading(to_string(g.shootout ? g.duel[t] : g.score[t]), x + 102, 24, 32);
+      DrawRectangle(x + 116, 24, 1, 44, gold);
       for (int i = t * 6; i < t * 6 + 5; i++)
         if (g.a[i].penalty > 0)
-          text("Penalty  " + to_string(int(ceil(g.a[i].penalty))),
-               t ? 884 : 395, 94, 25, wine);
+          text("Penalty  " + to_string(int(ceil(g.a[i].penalty))), x + 50, 80,
+               22, wine);
     }
     int sec = int(ceil(g.clock));
-    text(g.practice ? "Free skate"
-                    : TextFormat("%02i:%02i", sec / 60, sec % 60),
-         640, 38, g.practice ? 20 : 36);
-    text(g.shootout      ? "SHOT " + to_string(g.attempt + 1)
-         : g.period == 4 ? "OVERTIME"
-                         : "PERIOD " + to_string(g.period),
-         640, 18, 17, gold);
+    heading(g.practice ? "Practice"
+                       : TextFormat("%02i:%02i", sec / 60, sec % 60),
+            375, 38, 23, WHITE);
+    heading(g.shootout      ? "SO"
+            : g.period == 4 ? "OT"
+                            : "P" + to_string(g.period),
+            375, 20, 16);
     if (review)
       text("REPLAY     /     Enter to skip", 640, 573, 29, gold);
     if (g.practice && page == Match)
@@ -347,7 +411,7 @@ struct App : Art {
     if (g.shootout && page == Match)
       text("Attempt " + to_string(g.attempt + 1) + "    /    " +
                team(club[g.attempt % 2]) +
-               " attack    /    Move up or down to guard",
+               " attack    /    Move across goal to guard",
            640, 610, 25, navy);
     if (g.phase != Live && page == Match) {
       box(450, 142, 380, 70);
@@ -384,6 +448,14 @@ struct App : Art {
             int(IsKeyPressed(KEY_UP) || pad(1));
     int h = int(IsKeyPressed(KEY_RIGHT) || pad(2)) -
             int(IsKeyPressed(KEY_LEFT) || pad(4));
+    if (audio)
+      for (int j : {19, 20}) {
+        if (page == Match) {
+          if (!IsSoundPlaying(sounds[j]))
+            play(j);
+        } else if (IsSoundPlaying(sounds[j]))
+          StopSound(sounds[j]);
+      }
     if (page == Match) {
       if (audio && IsSoundPlaying(sounds[0]))
         StopSound(sounds[0]);
@@ -416,7 +488,8 @@ struct App : Art {
     if (audio && page != Paused && page != Result && !IsSoundPlaying(sounds[0]))
       play(0);
     int n = page == Home       ? 8
-            : page == Setup    ? 7
+            : page == Setup    ? (mode == 1 ? 3 : 4)
+            : page == Arena    ? 4
             : page == Paused   ? 4
             : page == Options  ? 7
             : page == Controls ? 12
@@ -443,49 +516,44 @@ struct App : Art {
           quit = true;
       }
     } else if (page == Setup) {
-      if (esc) {
+      int teamsCount = mode == 1 ? 1 : 2;
+      if (esc)
         go(Home);
-        return;
-      }
-      if (ok && row == 6) {
+      else if (row < teamsCount) {
+        if (h) {
+          club[row] = (club[row] + 10 + h) % 10;
+          venue = club[0];
+          play(9 + club[row]);
+        }
+        if (ok)
+          row++;
+      } else if (ok && row == teamsCount + 1)
         go(Roster);
-        return;
-      }
-      if (ok && row == 0) {
+      else if (ok) {
         if (mode == 1) {
           cup.start(club[0]);
           save();
           bracket();
         } else
-          start();
-        return;
+          go(Arena);
       }
-      if (ok && !h)
-        h = 1;
-      if (h)
-        switch (row) {
-        case 1:
-        case 2:
-          if (row == 1 || mode != 1) {
-            int &j = club[row - 1];
-            j = (j + h + 10) % 10;
-            if (row == 1)
-              venue = j;
-            play(9 + j);
-          }
-          break;
-        case 3:
-          if (mode != 1)
-            venue = (venue + h + 10) % 10;
-          break;
-        case 4:
-          if (mode != 1)
+    } else if (page == Arena) {
+      if (esc)
+        go(Setup);
+      else if (row == 3 && ok)
+        start();
+      else {
+        if (h) {
+          if (row == 0)
+            venue = (venue + 10 + h) % 10;
+          if (row == 1)
             humans = (humans + h + 3) % 3;
-          break;
-        case 5:
-          length = (length + h + 4) % 4;
-          break;
+          if (row == 2)
+            length = (length + h + 4) % 4;
         }
+        if (ok)
+          row = (row + 1) % 4;
+      }
     } else if (page == Paused) {
       if (esc || (ok && row == 0))
         go(Match);
@@ -576,20 +644,81 @@ struct App : Art {
         DrawCircle((j * 893) % 1280,
                    int(fmod(j * 178.3 + GetTime() * (12 + j % 31), 720)),
                    1 + j % 2, Fade(WHITE, .19));
-      if (page == Home || page == Setup) {
-        BeginMode3D({{0, 1.56f, 6.1f},
-                     {0, 1.28f, 0},
+      if (page == Home) {
+        DrawTexturePro(splash,
+                       {0, 0, float(splash.width), float(splash.height)},
+                       {0, 0, 1280, 720}, {}, 0, WHITE);
+        string names[] = {"Exhibition",
+                          "Feudal Cup",
+                          "Practice",
+                          "Shootout",
+                          cup.field.empty() ? "No saved Cup" : "Continue Cup",
+                          "Options",
+                          "Credits",
+                          "Exit"};
+        for (int j = 0; j < 8; j++) {
+          int y = 260 + 51 * j;
+          if (row == j)
+            box(93, y, 374, 48, wine);
+          if (row == j) {
+            DrawPoly({119.f, float(y + 24)}, 4, 7, 0, gold);
+            DrawPoly({441.f, float(y + 24)}, 4, 7, 0, gold);
+          }
+          heading(names[j], 280, y + 5, 28,
+                  row == j                      ? gold
+                  : j == 4 && cup.field.empty() ? GRAY
+                                                : snow);
+        }
+        text("Enter  /  A     Select", 280, 682, 21, gold);
+        return;
+      }
+      if (page == Arena) {
+        ClearBackground({97, 133, 185, 255});
+        Camera3D look = {
+            {-20, 13, 10}, {19, 1, 0}, {0, 1, 0}, 49, CAMERA_PERSPECTIVE};
+        BeginMode3D(look);
+        viewLight(look.position);
+        arena(venue);
+        EndMode3D();
+        DrawRectangleGradientV(0, 0, 1280, 215, navy, BLANK);
+        DrawRectangleGradientV(0, 395, 1280, 325, BLANK, navy);
+        heading("Choose arena", 640, 29, 47);
+        box(290, 436, 700, 232);
+        shield(venue, 373, 541, 116);
+        auto name = teams[venue]["arena"].get<string>();
+        list({"<   " + name + "   >",
+              humans == 0   ? "CPU vs CPU"
+              : humans == 1 ? "Player vs CPU"
+                            : "Local two player",
+              to_string(seconds()) + " second periods", "Drop the puck"},
+             706, 447, 517, 52);
+        text(
+            "Left / Right   Change      Enter / A   Select      Esc / B   Back",
+            640, 679, 22, gold);
+        return;
+      }
+      if (page == Setup) {
+        for (int t = 0; t < 2; t++) {
+          int x = t * 640;
+          DrawRectangleGradientV(x, 0, 640, 720,
+                                 ColorBrightness(color(club[t]), -.32f), navy);
+          shield(club[t], t ? 1150 : 130, 309, 203);
+        }
+        viewLight({0, 2, 6});
+        BeginMode3D({{0, 1.61f, 4.31f},
+                     {0, 1.37f, 0},
                      {0, 1, 0},
                      36,
                      CAMERA_PERSPECTIVE});
         for (int t = 0; t < 2; t++) {
           float s = t ? 1 : -1;
           Player u;
-          u.p = {s * 2.16f, 0};
+          u.p = {s * 1.05f, 0};
           u.face = {-.46f * s + .07f * sinf(GetTime()), 1};
-          DrawCylinder(xyz(u.p, -.12), 1.03, 1.04, .08, 32, navy);
-          DrawCylinder(xyz(u.p, -.047), 1, 1, .015, 32, gold);
-          skater(body[club[t]][t], u, 0, false, false, t == 1, 1.26);
+
+          skater(body[club[t]][t == 1 && club[t] == club[0]], u,
+                 GetTime() * 1.7f, false, false, t == 1, 1.16, false,
+                 club[t] * 10 + 1);
         }
         EndMode3D();
       }
@@ -598,36 +727,32 @@ struct App : Art {
     DrawRectangle(20, 698, 1240, 2, gold);
     string hint = "Arrows   /   Select     -     Enter   /   Confirm     -     "
                   "Esc   /   Back";
-    if (page == Home) {
-      text("FEUDAL ICE", 640, 36, 108, {38, 94, 140, 255});
-      text("FEUDAL ICE", 640, 29, 108, snow);
-      text("Many Kingdoms. One Cup. No Mercy.", 640, 151, 30, gold);
-      list({"Exhibition", "Feudal Cup", "Practice", "Shootout",
-            cup.field.empty() ? "No saved Cup" : "Continue Cup", "Options",
-            "Credits", "Exit"},
-           640, 219, 334);
-      hint = "Up / Down     Choose         Enter / A     Select";
-    } else if (page == Setup) {
-      text(modes[mode], 640, 51, 72, gold);
-      for (int t = 0; t < 2; t++)
-        shield(club[t], t ? 1194 : 86, 103 + sinf(GetTime() * 2) * 5, 116);
-      list({mode == 1 ? "Begin new Cup" : "Drop the puck",
-            "Home   " + team(club[0]),
-            mode == 1 ? "Draw opponents" : "Away   " + team(club[1]),
-            mode == 1 ? "Away arenas" : teams[venue]["arena"].get<string>(),
-            humans == 0   ? "Watch AI vs AI"
-            : humans == 1 ? "Player vs AI"
-                          : "Local two player",
-            to_string(seconds()) + " second periods", "Inspect rosters"},
-           640, 186, 428, 57);
-      hint =
-          "Left / Right    Change         Enter    Choose         Esc    Back";
+    if (page == Setup) {
+      DrawRectangleGradientV(0, 400, 1280, 145, BLANK, navy);
+      DrawRectangle(0, 545, 1280, 175, navy);
+      box(400, 21, 480, 67);
+      heading("Choose sides", 640, 26, 44);
+      for (int t = 0; t < 2; t++) {
+        int x = t ? 960 : 320;
+        box(x - 281, 491, 562, 82, row == t && !(mode == 1 && t) ? wine : navy);
+        heading(t ? "Away" : "Home", x, 495, 20);
+        string name = mode == 1 && t ? "Cup draw" : team(club[t]);
+        text(mode == 1 && t ? name : "<   " + name + "   >", x, 516, 38, snow);
+      }
+      heading("VS", 640, 298, 55);
+      int n = mode == 1 ? 1 : 2;
+      box(265, 592, 368, 47, row == n ? wine : navy);
+      box(647, 592, 368, 47, row == n + 1 ? wine : navy);
+      heading(mode == 1 ? "Begin Cup" : "Choose arena", 449, 598, 25);
+      heading("Rosters", 831, 598, 25);
+      hint = "Left / Right    Change         Enter / A    Confirm         Esc "
+             "/ B    Back";
     } else if (page == Options) {
       text("Options", 640, 60, 72, gold);
       list({classic ? "Classic Hockey" : "Feudal Mayhem",
-            cam == 0   ? "Broadcast"
+            cam == 0   ? "End to end"
             : cam == 1 ? "High arcade"
-                       : "Close action",
+                       : "Side broadcast",
             "Music   " + to_string(volume[0]),
             "Effects   " + to_string(volume[1]),
             "Crowd   " + to_string(volume[2]),
@@ -652,7 +777,8 @@ struct App : Art {
                        : "Button " + to_string(buttons[j - 4]),
                580 + 190 * k, y, 25, j == row && col == k ? gold : snow);
       }
-      hint = "Enter to rebind    /    Esc to return    /    Hold shoot and "
+      hint = "Enter to rebind    /    Right stick forward to shoot or check    "
+             "/    Hold shoot and "
              "release";
     } else if (page == Roster) {
       for (int t = 0; t < 2; t++) {
@@ -721,6 +847,7 @@ int main(int argc, char **argv) {
   app.init();
   app.load();
   app.levels();
+  Shader resolve = LoadShader(nullptr, "resolve.fs");
   auto target = LoadRenderTexture(1280, 720);
   SetTextureFilter(target.texture, TEXTURE_FILTER_BILINEAR);
   for (int f = 0; !WindowShouldClose() && !app.quit; f++) {
@@ -731,13 +858,31 @@ int main(int argc, char **argv) {
         app.go(Setup);
       if (f == 2) {
         app.humans = 0;
+        app.cam = 0;
         app.start();
         app.g.pause = 0;
+        app.g.seed = 81231;
       }
       if (f >= 12 && f < 22) {
         app.club[0] = app.venue = f - 12;
         app.club[1] = (f - 11) % 10;
         app.start();
+      }
+      if (f == 21)
+        app.go(Arena);
+      if (f == 11) {
+        // Advance an actual AI match to a live attacking sequence for visual
+        // regression.
+        for (int n = 0; n < 8000; n++) {
+          app.g.tick();
+          if (app.g.phase == Live && app.g.owner >= 0 && app.g.owner < 5 &&
+              app.g.puck.x > 15 && fabsf(app.g.puck.z) > 1)
+            break;
+        }
+        app.humans = 1;
+        app.focus = {clamp(app.g.puck.x + 2.45f, -22.f, 22.f),
+                     app.g.puck.z * .48f};
+        app.acc = 0;
       }
       if (f == 22) {
         app.mode = 3;
@@ -754,7 +899,8 @@ int main(int argc, char **argv) {
       if (f == 26)
         break;
     }
-    app.menu();
+    if (!smoke || f != 11)
+      app.menu();
     BeginTextureMode(target);
     app.draw();
     EndTextureMode();
@@ -762,13 +908,16 @@ int main(int argc, char **argv) {
     ClearBackground(BLACK);
     float w = GetScreenWidth(), h = GetScreenHeight(),
           s = std::min(w / 1280, h / 720);
+    BeginShaderMode(resolve);
     DrawTexturePro(target.texture, {0, 0, 1280, -720},
                    {(w - 1280 * s) / 2, (h - 720 * s) / 2, 1280 * s, 720 * s},
                    {}, 0, WHITE);
+    EndShaderMode();
     EndDrawing();
-    if (smoke && (f == 0 || f == 1 || f == 11))
+    if (smoke && (f == 0 || f == 1 || f == 11 || f == 21))
       TakeScreenshot(TextFormat("frame%i.png", f));
   }
+  UnloadShader(resolve);
   UnloadRenderTexture(target);
   app.close();
   CloseWindow();

@@ -7,5 +7,8 @@
   "charge_bonus": 12,
   "goalie_speed": 4.1,
   "shot_buffer": 0.25,
-  "check_recovery": 1.16
+  "check_recovery": 1.16,
+  "cpu_grace": 0.82,
+  "cpu_reaction": 0.17,
+  "cpu_speed": 0.85
 }

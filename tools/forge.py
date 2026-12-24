@@ -145,11 +145,123 @@ Royal Lions|Crownstone Castle|173792|ffda71|1.06|1.06|Edwin Arthur Leon Gavin Hu
         for y in (64, 119, 174):
             d.rectangle((46, y, 210, y + 26), ink)
     else:
-        crown()
-        poly(65, 104, 191, 104, 201, 164, 128, 235, 55, 164)
-        for x in (98, 158):
-            orb(x, 137, 9, edge)
-        d.polygon((109, 166, 147, 166, 128, 187), edge)
+        # Rampant lion, split tail and raised forepaws.
+        poly(
+            84,
+            201,
+            100,
+            174,
+            89,
+            154,
+            113,
+            120,
+            85,
+            122,
+            60,
+            112,
+            47,
+            114,
+            44,
+            100,
+            58,
+            103,
+            59,
+            94,
+            70,
+            102,
+            95,
+            104,
+            114,
+            91,
+            92,
+            90,
+            79,
+            78,
+            82,
+            66,
+            100,
+            65,
+            110,
+            49,
+            132,
+            48,
+            150,
+            38,
+            146,
+            56,
+            164,
+            69,
+            154,
+            72,
+            164,
+            86,
+            151,
+            84,
+            160,
+            107,
+            143,
+            101,
+            149,
+            130,
+            163,
+            149,
+            159,
+            177,
+            177,
+            200,
+            174,
+            217,
+            142,
+            217,
+            150,
+            206,
+            158,
+            204,
+            139,
+            189,
+            124,
+            181,
+            113,
+            202,
+            112,
+            218,
+            71,
+            218,
+            72,
+            208,
+        )
+        d.line([(125, 109), (92, 145), (55, 142), (53, 132)], ink, width=12)
+        d.line(
+            [
+                (152, 162),
+                (180, 160),
+                (191, 139),
+                (174, 112),
+                (175, 87),
+                (197, 77),
+                (206, 89),
+                (199, 103),
+            ],
+            ink,
+            width=9,
+        )
+        poly(189, 96, 211, 100, 201, 117)
+        orb(111, 65, 4, edge)
+        d.line([(139, 133), (124, 148), (144, 159)], edge, width=5)
+        d.line([(138, 60), (125, 84), (136, 80), (128, 99)], edge, width=4)
+    for x, y in [(24, 41), (232, 41), (128, 258)]:
+        orb(x, y, 5, "#f8d986")
+    # Forge a directional highlight along the enamel and brass.
+    pixels = np.array(im).astype(float)
+    yy, xx = np.mgrid[:288, :256]
+    gain = (
+        0.92
+        + 0.15 * np.cos((xx + yy) / 61)
+        + 0.19 * np.exp(-(((xx + yy - 148) / 24) ** 2))
+        + 0.028 * np.sin(xx * 4 + yy)
+    )
+    pixels[:, :, :3] *= gain[:, :, None]
+    im = Image.fromarray(np.clip(pixels, 0, 255).astype("uint8"))
     im.save(out / f"{i}.png")
 (out / "teams.json").write_text(json.dumps(teams, indent=2))
 
@@ -211,6 +323,41 @@ def part(name, c, x, y, z, w, h, l, n=8, t=0.8, dx=0, dz=0):
         tri(r, q, np.array([x + dx, y + h, z + dz]))
 
 
+def sculpt(name, c, x, z, profile, n=12):
+    # Smooth rings with elliptical cross sections, shaped cheeks and tapered joints.
+    rgb = np.array(list(bytes.fromhex(c)))
+    rows = []
+    for j, (y, w, d) in enumerate(profile):
+        low = profile[max(j - 1, 0)]
+        high = profile[min(j + 1, len(profile) - 1)]
+        slope = ((low[1] + low[2]) - (high[1] + high[2])) / (2 * (high[0] - low[0]))
+        row = []
+        for k in range(n):
+            a = k * math.tau / n
+            u, v = math.cos(a), math.sin(a)
+            normal = np.array([u, slope, v * w / d])
+            row.append(([x + w * u, y, z + d * v], normal / np.linalg.norm(normal)))
+        rows.append(row)
+    for lo, hi in zip(rows, rows[1:]):
+        for k in range(n):
+            tint = random.uniform(0.96, 1.04)
+            for p, normal in [lo[k - 1], hi[k - 1], lo[k], lo[k], hi[k - 1], hi[k]]:
+                verts.append(p)
+                normals.append(normal)
+                colors.append([*np.clip(rgb * tint, 0, 255), 255])
+                joints.append([ids[name], 0, 0, 0])
+
+
+def sleeve(name, color, side, profile):
+    start = len(verts)
+    sculpt(name, color, 0, 0, [(d, r, r * 0.94) for d, r in profile], 10)
+    for index in range(start, len(verts)):
+        x, y, z = verts[index]
+        verts[index] = [side * y, 1.44 - side * x, z]
+        x, y, z = normals[index]
+        normals[index] = [side * y, -side * x, z]
+
+
 def save(path):
     data = bytearray()
     views = []
@@ -231,6 +378,14 @@ def save(path):
         POSITION=add(verts), NORMAL=add(normals), COLOR_0=add(colors, "VEC4", 5121)
     )
     acc[-1]["normalized"] = True
+    if nodes:
+        # Texture coordinates in bind pose keep the jersey print attached while leaning.
+        uv = []
+        for (x, y, z), joint in zip(verts, joints):
+            uv.append(
+                [0.5 + x * 1.84, (1.483 - y) * 2.43] if joint[0] == 4 else [-10, -10]
+            )
+        attr["TEXCOORD_0"] = add(uv, "VEC2")
     doc = dict(
         asset=dict(version="2.0"),
         scene=0,
@@ -319,7 +474,22 @@ for i, team in enumerate(teams + [dict(home="151822", away="ffffff")]):
             for y in range(5):
                 part(S, white, 0, 1.15 + 0.077 * y, 0, 0.19 + 0.018 * y, 0.04, 0.15)
         else:
-            part(S, a, 0, 0.97, 0, 0.204, 0.55, 0.166, 10, 1.47)
+            sculpt(
+                S,
+                a,
+                0,
+                0,
+                [
+                    (0.94, 0.19, 0.15),
+                    (1.06, 0.235, 0.19),
+                    (1.17, 0.26, 0.21),
+                    (1.34, 0.33, 0.25),
+                    (1.44, 0.36, 0.235),
+                    (1.52, 0.28, 0.19),
+                    (1.57, 0.16, 0.14),
+                ],
+                16,
+            )
         part("Hips", a, 0, 0.75, 0, 0.32 if i != 5 else 0.4, 0.31, 0.245, 10, 0.7)
         part("Hips", b, 0, 0.75, 0, 0.324, 0.06, 0.25, 10, 0.97)
         part("Hips", dark, 0, 0.99, 0, 0.247, 0.085, 0.203)
@@ -352,7 +522,40 @@ for i, team in enumerate(teams + [dict(home="151822", away="ffffff")]):
             0.155,
             0.153,
         ][i]
-        part(H, skin, 0, 1.565, 0.05, jaw, 0.32, 0.165, 9, 1.15)
+        sculpt(
+            H,
+            skin,
+            0,
+            0.05,
+            [
+                (1.535, 0.06, 0.09),
+                (1.565, jaw * 0.85, 0.15),
+                (1.61, jaw, 0.165),
+                (1.68, 0.19, 0.169),
+                (1.74, 0.178, 0.153),
+                (1.82, 0.18, 0.173),
+                (1.91, 0.14, 0.124),
+                (1.935, 0.01, 0.01),
+            ],
+            16,
+        )
+        for sign in [-1, 1]:
+            if i != 1:
+                sculpt(
+                    H,
+                    skin,
+                    sign * 0.107,
+                    0.12,
+                    [
+                        (1.625, 0.018, 0.02),
+                        (1.664, 0.052, 0.065),
+                        (1.685, 0.048, 0.061),
+                        (1.705, 0.02, 0.02),
+                    ],
+                    10,
+                )
+            if i != 1:
+                part(H, "241721", sign * 0.059, 1.713, 0.229, 0.012, 0.035, 0.012, 7, 1)
         if i != 1:
             part(H, "d08e64", 0, 1.665, 0.224, 0.038, 0.082, 0.048, 5, 0.45)
             part(H, "833e32", 0, 1.624, 0.216, 0.059, 0.016, 0.012, 6, 0.96)
@@ -410,9 +613,104 @@ for i, team in enumerate(teams + [dict(home="151822", away="ffffff")]):
             dark,
         ][i]
         part(H, hair, 0, 1.57, -0.062, 0.188, 0.32, 0.14, 10)
+        if i in [7, 9, 8]:
+            beard = ["9e461f", "533027", "39271c"][i - 7]
+            for s in [-1, 1]:
+                sculpt(
+                    H,
+                    beard,
+                    s * 0.148,
+                    0.084,
+                    [
+                        (1.543, 0.018, 0.048),
+                        (1.602, 0.046, 0.07),
+                        (1.698, 0.038, 0.053),
+                        (1.751, 0.023, 0.021),
+                    ],
+                    8,
+                )
+                if i != 9:
+                    part(
+                        H,
+                        beard,
+                        0.077 * s,
+                        1.603,
+                        0.219,
+                        0.057,
+                        0.058,
+                        0.029,
+                        8,
+                        0.66,
+                        -0.055 * s,
+                    )
+            if i != 9:
+                sculpt(
+                    H,
+                    beard,
+                    0,
+                    0.091,
+                    [
+                        (1.403, 0.023, 0.04),
+                        (1.482, 0.126, 0.11),
+                        (1.58, 0.165, 0.149),
+                        (1.612, 0.151, 0.118),
+                    ],
+                    12,
+                )
+            else:
+                part(H, "5d281c", 0, 1.599, 0.21, 0.091, 0.043, 0.016, 8, 1)
+                part(H, white, 0, 1.615, 0.224, 0.076, 0.022, 0.01, 8, 1)
         if i in [0, 3, 4, 5]:
             part(H, hair, 0, 1.36, 0.173, 0.056, 0.272, 0.059, 7, 2.38)
-        if i != 1:
+        if i in [0, 7, 8, 9, 10]:
+            sculpt(
+                H,
+                steel if i != 7 else "b08244",
+                0,
+                0,
+                [
+                    (1.79, 0.226, 0.239),
+                    (1.86, 0.225, 0.237),
+                    (1.948, 0.178, 0.201),
+                    (2.002, 0.107, 0.132),
+                    (2.028, 0.008, 0.012),
+                ],
+                16,
+            )
+            sculpt(
+                H,
+                gold,
+                0,
+                0,
+                [(1.799, 0.23, 0.248), (1.817, 0.232, 0.25), (1.834, 0.226, 0.24)],
+                16,
+            )
+            sculpt(
+                H,
+                steel if i != 7 else "ad6d32",
+                0,
+                0,
+                [(2.001, 0.058, 0.062), (2.035, 0.046, 0.044), (2.062, 0.015, 0.018)],
+                8,
+            )
+            for j in range(12):
+                theta = j * math.pi / 6
+                part(
+                    H,
+                    "ffe6a6",
+                    0.228 * math.cos(theta),
+                    1.801,
+                    0.245 * math.sin(theta),
+                    0.013,
+                    0.022,
+                    0.014,
+                    5,
+                )
+            for side in [-1, 1]:
+                part(
+                    H, steel, 0.188 * side, 1.596, -0.018, 0.043, 0.221, 0.137, 8, 1.34
+                )
+        elif i != 1:
             part(
                 H,
                 steel if i in [0, 7, 8] else a,
@@ -462,13 +760,13 @@ for i, team in enumerate(teams + [dict(home="151822", away="ffffff")]):
                 H,
                 "10ffff" if i == 1 else white,
                 s * 0.066,
-                1.72,
+                1.71,
                 0.217,
-                0.019,
-                0.024,
+                0.041,
+                0.036,
                 0.01,
             )
-            if i in [0, 2, 6, 9]:
+            if i in [0, 2, 6]:
                 part(
                     H,
                     white if i == 0 else b,
@@ -506,46 +804,76 @@ for i, team in enumerate(teams + [dict(home="151822", away="ffffff")]):
                 parent = side + key
             arm = side + "Arm"
             fore = side + "ForeArm"
-            if i != 1:
-                part(
-                    arm,
-                    gold if i != 4 else dark,
-                    s * 0.32,
-                    1.355,
-                    0,
-                    0.168,
-                    0.038,
-                    0.19,
-                    8,
-                    1,
-                )
-                part(arm, steel, s * 0.333, 1.53, 0, 0.118, 0.079, 0.149)
-            part(
+            sculpt(
                 arm,
-                steel if i in [0, 1, 7, 8, 9] else b,
-                s * 0.32,
-                1.337,
+                a if i != 1 else steel,
+                s * 0.346,
                 0,
-                0.161,
-                0.252,
-                0.19,
+                [
+                    (1.28, 0.114, 0.117),
+                    (1.36, 0.174, 0.196),
+                    (1.45, 0.19, 0.221),
+                    (1.54, 0.17, 0.188),
+                    (1.598, 0.104, 0.121),
+                    (1.612, 0.014, 0.021),
+                ],
             )
-            for key, x in [(arm, 0.49), (fore, 0.804)]:
-                r = 0.044 if i == 1 else 0.114
-                part(
-                    key,
-                    skin if i == 1 or (i == 0 and key == arm) else a,
-                    s * x,
-                    1.44 - r,
-                    0,
-                    0.218,
-                    2 * r,
-                    r,
-                    8,
-                    0.95,
+            sculpt(
+                arm,
+                white if i == 9 else b,
+                s * 0.346,
+                0,
+                [(1.34, 0.174, 0.191), (1.39, 0.19, 0.216), (1.41, 0.191, 0.22)],
+            )
+            part(arm, gold, s * 0.346, 1.402, 0, 0.202, 0.022, 0.232, 12, 1)
+            if i == 1:
+                sleeve(arm, white, s, [(0.32, 0.044), (0.595, 0.035), (0.66, 0.06)])
+                sleeve(fore, white, s, [(0.635, 0.056), (0.712, 0.035), (0.94, 0.044)])
+            else:
+                sleeve(
+                    arm,
+                    skin if i == 0 else a,
+                    s,
+                    [
+                        (0.31, 0.094),
+                        (0.461, 0.136),
+                        (0.521, 0.127),
+                        (0.613, 0.098),
+                        (0.676, 0.113),
+                    ],
                 )
-            part(fore, b, s * 0.89, 1.33, 0, 0.079, 0.22, 0.12)
-            part(side + "Hand", dark, s * 0.994, 1.334, 0, 0.128, 0.204, 0.12)
+                sleeve(arm, b, s, [(0.505, 0.133), (0.552, 0.122)])
+                sleeve(
+                    fore,
+                    steel if i in [0, 7, 8, 9] else b,
+                    s,
+                    [
+                        (0.609, 0.068),
+                        (0.656, 0.131),
+                        (0.733, 0.135),
+                        (0.85, 0.109),
+                        (0.954, 0.085),
+                    ],
+                )
+            sleeve(
+                fore,
+                dark,
+                s,
+                [(0.781, 0.115), (0.816, 0.131), (0.925, 0.115), (0.972, 0.09)],
+            )
+            sleeve(fore, gold, s, [(0.794, 0.132), (0.811, 0.134)])
+            sleeve(
+                side + "Hand",
+                "472b21",
+                s,
+                [
+                    (0.896, 0.06),
+                    (0.944, 0.111),
+                    (1.038, 0.123),
+                    (1.096, 0.083),
+                    (1.128, 0.01),
+                ],
+            )
             for j in range(3):
                 part(
                     side + "Hand",
@@ -589,9 +917,39 @@ for i, team in enumerate(teams + [dict(home="151822", away="ffffff")]):
                 8,
                 1.34,
             )
-            part(side + "Leg", gold, x, 0.395, 0, 0.114, 0.054, 0.124, 8, 1)
+            sculpt(
+                side + "Leg",
+                steel if i in [0, 7, 8, 9] else b,
+                x,
+                0.069,
+                [
+                    (0.391, 0.071, 0.071),
+                    (0.478, 0.134, 0.114),
+                    (0.55, 0.119, 0.103),
+                    (0.588, 0.064, 0.044),
+                ],
+            )
+            part(side + "Leg", b, x, 0.309, 0, 0.112, 0.052, 0.125, 10, 1.09)
+            part(side + "Leg", gold, x, 0.365, 0, 0.12, 0.018, 0.128, 10, 1)
+            sculpt(
+                side + "UpLeg",
+                dark if i != 1 else white,
+                x,
+                0,
+                [
+                    (0.535, 0.089, 0.088),
+                    (0.659, 0.132, 0.143),
+                    (0.755, 0.146, 0.162),
+                    (0.94, 0.11, 0.1),
+                ],
+            )
             part(side + "Foot", dark, x, 0.06, 0.06, 0.113, 0.166, 0.213, 8, 0.78)
             part(side + "Foot", steel, x, 0, 0.06, 0.027, 0.068, 0.23, 4, 1)
+        # Exaggerate the heads, gauntlets and chest for high camera readability.
+        for j, (boneid, *_) in enumerate(joints):
+            center = pos[boneid]
+            scale = 1.22 if boneid == 6 else 1.24 if boneid in [10, 18] else 1
+            verts[j] = center + (np.array(verts[j]) - center) * scale
         save(str(i) + ("b" if away else "a"))
     if i == 10:
         break

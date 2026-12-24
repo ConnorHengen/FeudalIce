@@ -58,7 +58,10 @@ struct Game {
   std::string notice;
   Game() { reset(); }
   void reset() {
-    owner = last = -1;
+    owner = last = carrier = -1;
+    possession = 0;
+    for (auto &r : reads)
+      r = {};
     vel = {};
     height = vertical = lock = 0;
     icing = false;
@@ -149,7 +152,9 @@ struct Game {
     V before = puck;
     if (owner >= 0) {
       auto &u = a[owner];
-      puck = u.p + u.face * .96f + u.face.side() * (u.dodge > 0 ? .73f : 0.f);
+      puck = u.p + u.face * 1.48f +
+             u.face.side() *
+                 ((owner % 2 ? 1.f : -1.f) * (u.dodge > 0 ? 1.08f : .49f));
       vel = u.v;
       height = vertical = 0;
       boards(puck, vel, .12);
@@ -245,47 +250,148 @@ struct Game {
       }
     }
   }
-  Command bot(int i, int chase) {
+  // Each player commits to a skating line between staggered reads of the play.
+  float grace = .82f, reaction = .17f, chaseSpeed = .85f;
+  struct Read {
+    V line;
+    float think = 0, challenge = 0;
+  };
+  Read reads[12]{};
+  int carrier = -1;
+  float possession = 0;
+  unsigned seed = 81231;
+  float chance() {
+    seed = 1664525 * seed + 1013904223;
+    return (seed >> 8) / 16777216.f;
+  }
+  float pressure(V p, int team) const {
+    float best = 30;
+    for (int j = 6 * (1 - team); j < 6 * (1 - team) + 5; j++)
+      if (present(j) && a[j].down <= 0)
+        best = std::min(best, distance(a[j].p, p));
+    return best;
+  }
+  Command bot(int i, int chase, bool gentle = false) {
     auto &u = a[i];
-    int k = i % 6;
-    float s = signFor(i);
-    V target = puck + vel * .09f;
+    auto &r = reads[i];
+    int k = i % 6, t = i / 6;
+    float s = signFor(i), lane = k % 2 ? -1.f : 1.f;
+    bool support = owner >= 0 && owner / 6 == t;
     Command c;
+    r.think -= dt;
+    r.challenge -= dt;
+    if (r.think > 0) {
+      c.move = r.line;
+      return c;
+    }
+    r.think = (gentle ? reaction : .105f) + chance() * .13f;
+    float progress = s * puck.x;
+    V target = puck;
     if (owner == i) {
-      target = {26 * s, 0};
-      c.sprint = true;
-      if (u.p.x * s > 15 && fabsf(u.p.z) < 6) {
-        c.shoot = true;
-        c.charge = .72;
-        if (shootout) {
+      float space = pressure(u.p, t);
+      target = {24 * s, clamp(-u.p.z * .28f, -3.f, 3.f)};
+      if (shootout) {
+        if (u.p.x * s > 15) {
+          c.shoot = true;
+          c.charge = .8;
           c.move = {s, attempt % 4 == 2 ? 0.f : (attempt % 2 ? .84f : -.84f)};
           return c;
         }
-        c.move = V{26 * s, (a[i < 6 ? 11 : 5].p.z >= 0 ? -1.53f : 1.53f)} - u.p;
-        c.move = c.move.unit();
-        return c;
-      }
-      if (!shootout && u.p.x * s < 12 && u.cool <= 0) {
-        for (int j = i / 6 * 6; j < i / 6 * 6 + 5; j++)
-          if (present(j) && s * (a[j].p.x - u.p.x) > 5 &&
-              distance(u.p, a[j].p) < 14) {
-            c.pass = true;
-            c.move = (a[j].p - u.p).unit();
-            return c;
+      } else {
+        float best = 0;
+        int receiver = -1;
+        for (int j = 6 * t; j < 6 * t + 5; j++)
+          if (j != i && present(j) && a[j].down <= 0) {
+            V lead = a[j].p + a[j].v * .18f, d = lead - u.p;
+            if (d.len() < 3 || d.len() > 19)
+              continue;
+            float room = std::min(6.f, pressure(lead, t)), gap = 6;
+            for (int h = (1 - t) * 6; h < (1 - t) * 6 + 5; h++)
+              if (present(h)) {
+                V delta = a[h].p - u.p;
+                gap = std::min(
+                    gap, distance(delta, d * clamp(delta.dot(d) / d.dot(d), 0.f,
+                                                   1.f)));
+              }
+            float value = room + .48f * d.x * s + std::min(3.f, gap) -
+                          .18f * d.len() - (gap < 1.15 ? 10 : 0);
+            if (value > best) {
+              best = value;
+              receiver = j;
+            }
           }
+        bool ready = possession > (gentle ? .47f : .28f);
+        if (ready && progress > 14 + chance() * 4 && fabsf(u.p.z) < 7) {
+          c.shoot = true;
+          c.charge = .35f + .6f * chance();
+          float side = a[t ? 5 : 11].p.z > 0 ? -1.f : 1.f;
+          c.move = {s * .6f,
+                    side * (chance() < (gentle ? .42f : .19f) ? .12f : .77f)};
+          return c;
+        }
+        if (ready && receiver >= 0 && best > (space < 3 ? 4.2f : 8.f) &&
+            chance() < .65) {
+          c.pass = true;
+          c.move = (a[receiver].p - u.p).unit();
+          return c;
+        }
+        if (progress < 14) {
+          target = {s * (progress + 7),
+                    clamp(.67f * u.p.z + 3 * sinf(.86f * time + i), -9.f, 9.f)};
+          if (space < 3)
+            target.z += u.p.z > 0 ? -3 : 3;
+        } else if (progress > 23)
+          target = {s * 18, 0};
       }
-    } else if (i != chase || (owner >= 0 && owner / 6 == i / 6)) {
-      bool attack = owner >= 0 && owner / 6 == i / 6;
-      target = {clamp(puck.x + s * (k > 2    ? -9.f
-                                    : attack ? 4.f
-                                             : -3.f),
-                      -21.f, 21.f),
-                k == 0 ? 0.f : (k % 2 ? -5.f : 5.f) + .25f * puck.z};
+    } else if (i == chase && !support) {
+      float gap = distance(u.p, puck);
+      target = puck + vel * clamp(gap * .017f, .04f, .24f);
+      if (owner >= 0) {
+        target.x -= s * (gap > 4 ? 1.7f : .15f);
+        if (gap < 2.15f && possession > (gentle ? grace : .46f) &&
+            r.challenge <= 0) {
+          r.challenge = .85f + chance();
+          float roll = chance();
+          c.hit =
+              roll < (gentle ? .14f : .32f) && distance(a[owner].p, u.p) < 2;
+          c.trick = !c.hit && roll < (gentle ? .56f : .83f);
+        }
+      }
+    } else if (support) {
+      // Weak-side winger drives the back post, strong-side winger offers an
+      // outlet.
+      if (k >= 3)
+        target = {s * clamp(progress - 9, -22.f, 11.f),
+                  lane * 5 + .15f * puck.z};
+      else if (k == 0)
+        target = {s * std::min(21.f, progress + 4), -puck.z * .34f};
+      else
+        target = {s * std::min(23.f, progress + (lane * puck.z < 0 ? 7 : 2)),
+                  lane * (progress > 14 && lane * puck.z < 0 ? 2.8f : 8.f)};
+      if (classic && progress < 10)
+        target.x = s * std::min(9.2f, s * target.x);
     } else {
-      c.hit = owner >= 0 && distance(puck, u.p) < 2.2;
-      c.sprint = true;
+      if (k >= 3)
+        target = {s * clamp(progress - 7, -22.f, 7.f),
+                  lane * 3 + .24f * puck.z};
+      else
+        target = {
+            s * clamp(progress + (k ? 1.f : -4.f), k ? -14.f : -18.f, 19.f),
+            k ? lane * 6 + .19f * puck.z : puck.z * .45f};
     }
-    c.move = (target - u.p) * (1 / std::max(1.f, distance(target, u.p)));
+    if (i != chase && i != owner)
+      target.z += .78f * sinf(time * 1.7f + i);
+    for (int j = t * 6; j < t * 6 + 5; j++)
+      if (j != i && present(j)) {
+        V gap = u.p - a[j].p;
+        if (gap.len() < 2.6f)
+          target = target + gap.unit() * (2.6f - gap.len());
+      }
+    V d = target - u.p;
+    r.line = d * ((gentle ? chaseSpeed : 1.f) / std::max(1.85f, d.len()));
+    c.move = r.line;
+    if (!support && owner != i && i != chase && k >= 3 && d.len() < 4)
+      u.face = (puck - u.p).unit();
     return c;
   }
   void act(int i, Command c) {
@@ -432,6 +538,13 @@ struct Game {
       return;
     }
     time += dt;
+    if (owner != carrier) {
+      carrier = owner;
+      possession = 0;
+      if (owner >= 0)
+        reads[owner].think = 0;
+    } else
+      possession += dt;
     lock -= dt;
     if (!practice && (clock -= dt) <= 0) {
       clock = 0;
@@ -467,7 +580,7 @@ struct Game {
         }
         act(i, (humans > t && i == active[t] && !(practiceGoalie && t == 0))
                    ? inputs[t]
-                   : bot(i, chase));
+                   : bot(i, chase, humans == 1 && t == 1));
         if (phase != Live)
           return;
         for (int j = 0; j < i; j++)

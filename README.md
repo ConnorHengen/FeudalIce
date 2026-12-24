@@ -2,9 +2,11 @@
 
 **Many Kingdoms. One Cup. No Mercy.**
 
-A playable native C++20 arcade hockey game. This is an early release. See [development notes](DEVELOPMENT.md) for scope, known gaps and asset authoring.
+Version 0.2.0. A playable native C++20 arcade hockey game. This is an early release. See [development notes](DEVELOPMENT.md) for scope, known gaps and asset authoring.
 
 ![Feudal Ice title screen](docs/title.png)
+![Choose sides](docs/teams.png)
+![Choose arena](docs/arena.png)
 ![Exhibition on the ice](docs/rink.png)
 
 ## Build on Mac
@@ -42,21 +44,21 @@ The initial configure downloads raylib 5.5. The game runs offline. Python and Bl
 
 ## Play
 
-Use arrows and Enter or the D-pad and A to choose. In setup, use left and right on a row to change it. The home team attacks right. A triangle marks your skater. Control follows possession. The bar shows energy, then shot charge while held. Aim up or down while releasing a shot to pick a corner. Enter skips a goal replay.
+Use arrows and Enter or the D-pad and A to choose. Choose each team with left and right. Confirm both and choose an arena, participants and period length on the next screen. Cup opponents use their home arenas. The default end-to-end camera puts the home attack up the screen. High arcade raises the view further. Side broadcast puts the home attack to the right. Skating controls follow your view. A triangle marks your skater. Control follows possession. The bar shows energy, then shot charge while held. Aim up or down while releasing a shot to pick a corner. Enter skips a goal replay.
 
 | Action | Home | Away | Xbox-style pad |
 |---|---|---|---|
 | Skate | WASD | Arrows | Left stick |
-| Pass | J | Keypad 1 | A |
-| Hold and release shot | K | Keypad 2 | B or flick right stick |
-| Body check | L | Keypad 3 | X |
-| Sprint | Left Shift | Right Shift | RT |
-| Deke or poke | U | Keypad 4 | LT |
-| Brake or block | Space | Right Ctrl | LB |
-| Switch | I | Keypad 5 | Y |
-| Lift modifier | O | Keypad 6 | RB |
+| Pass | J | Keypad 1 | RT in possession |
+| Hold and release shot | K | Keypad 2 | B or pull back and flick the right stick toward goal |
+| Body check | L | Keypad 3 | X or right stick forward on defense |
+| Sprint | Left Shift | Right Shift | Click left stick |
+| Deke or poke | U | Keypad 4 | RB or flick right stick sideways on offense |
+| Brake or block | Space | Right Ctrl | LT |
+| Switch | I | Keypad 5 | RT on defense |
+| Lift modifier | O | Keypad 6 | LB |
 
-Hold lift while passing for a saucer or while poking for a stick lift. Brake and check for a lateral hit. Release shoot just before receiving a pass for a one-timer. In a shootout, move vertically to defend your net. Practice uses G or Back to toggle home goalie training. Pause with Esc, P or Start. F11 switches fullscreen. Options includes remapping, camera, audio, display and rules.
+Hold lift while passing for a saucer or while poking for a stick lift. Brake and check for a lateral hit. Release shoot just before receiving a pass for a one-timer. In a shootout, move across the goal to defend your net. Practice uses G or Back to toggle home goalie training. Pause with Esc, P or Start. F11 switches fullscreen. Options includes remapping, camera, audio, display and rules.
 
 In local two-player, one connected controller goes to Away. Two controllers map in connection order. Both keyboards remain active on their respective bindings. Rebind Away if your Mac has no number pad.
 
