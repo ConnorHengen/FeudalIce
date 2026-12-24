@@ -1,0 +1,23 @@
+name: Native builds
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'macOS'
+        run: bash tools/build-mac.sh
+      - if: runner.os == 'Windows'
+        run: tools\build-windows.bat
+        shell: cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FeudalIce-${{ matrix.os }}
+          path: build/**/FeudalIce*.zip
+          if-no-files-found: error

@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {"name":"release","binaryDir":"${sourceDir}/build/release","cacheVariables":{"CMAKE_BUILD_TYPE":"Release"}},
+    {"name":"debug","binaryDir":"${sourceDir}/build/debug","cacheVariables":{"CMAKE_BUILD_TYPE":"Debug"}},
+    {"name":"mac-arm64","inherits":"release","binaryDir":"${sourceDir}/build/mac-arm64","cacheVariables":{"CMAKE_OSX_ARCHITECTURES":"arm64"}},
+    {"name":"mac-x64","inherits":"release","binaryDir":"${sourceDir}/build/mac-x64","cacheVariables":{"CMAKE_OSX_ARCHITECTURES":"x86_64"}},
+    {"name":"windows","inherits":"release","binaryDir":"${sourceDir}/build/windows","generator":"Visual Studio 17 2022","architecture":"x64"}
+  ],
+  "buildPresets": [
+    {"name":"release","configurePreset":"release","configuration":"Release"},
+    {"name":"debug","configurePreset":"debug","configuration":"Debug"},
+    {"name":"mac-arm64","configurePreset":"mac-arm64","configuration":"Release"},
+    {"name":"mac-x64","configurePreset":"mac-x64","configuration":"Release"},
+    {"name":"windows","configurePreset":"windows","configuration":"Release"}
+  ]
+}
